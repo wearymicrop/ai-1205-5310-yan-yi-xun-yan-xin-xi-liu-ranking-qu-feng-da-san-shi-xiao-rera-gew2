@@ -1,0 +1,44 @@
+{
+  "request_ts": 1775500000,
+  "exposures": [
+    {
+      "fan_id": "FAN-SH-9042",
+      "show_id": "SHOW-102",
+      "artist_id": "ART-NEON",
+      "genre": "INDIE_ROCK",
+      "position": 1,
+      "exposed_ts": 1775496400,
+      "clicked": true,
+      "purchased": false
+    },
+    {
+      "fan_id": "FAN-SH-9042",
+      "show_id": "SHOW-103",
+      "artist_id": "ART-MILES",
+      "genre": "JAZZ_FUSION",
+      "position": 7,
+      "exposed_ts": 1775492800,
+      "clicked": true,
+      "purchased": true
+    },
+    {
+      "fan_id": "FAN-SH-9042",
+      "show_id": "SHOW-107",
+      "artist_id": "ART-WOOD",
+      "genre": "FOLK_ACOUSTIC",
+      "position": 5,
+      "exposed_ts": 1775489200,
+      "clicked": true,
+      "purchased": true
+    }
+  ],
+  "calibration_validation": [
+    {"logit": 2.4, "purchased": 1},
+    {"logit": 1.6, "purchased": 1},
+    {"logit": 0.9, "purchased": 0},
+    {"logit": 0.4, "purchased": 1},
+    {"logit": -0.5, "purchased": 0},
+    {"logit": -1.4, "purchased": 0},
+    {"logit": -2.2, "purchased": 0}
+  ]
+}

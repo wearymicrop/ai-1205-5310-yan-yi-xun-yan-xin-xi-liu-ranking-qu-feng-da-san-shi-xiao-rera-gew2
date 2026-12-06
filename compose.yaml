@@ -1,0 +1,12 @@
+services:
+  concert-tour-rank:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    ports:
+      - "18410:8000"
+    environment:
+      TOUR_RANK_DB: /tmp/tour_rank_state.db
+      TOUR_RANK_POLICY: /app/configs/rank_policy.json
+      TOUR_RANK_PORT: "8000"
+    restart: unless-stopped

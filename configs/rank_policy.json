@@ -1,0 +1,49 @@
+{
+  "policy_id": "tour-rank-policy-2026-r3",
+  "signal_normalization": {
+    "artist_pop_ref_mean": 72.0,
+    "artist_pop_ref_std": 18.0,
+    "price_spread_ref_mean": 480.0,
+    "price_spread_ref_std": 260.0
+  },
+  "cvr_model": {
+    "weights": {
+      "artist_pop_z": 0.95,
+      "fan_genre_affinity": 1.35,
+      "same_city_bonus": 0.85,
+      "scarcity_ratio": 0.70,
+      "price_accessibility": 0.45
+    },
+    "bias": -0.65,
+    "temperature": 1.45,
+    "ood_distance_threshold": 4.2,
+    "centroid": [0.0, 0.55, 0.50, 0.40, 0.55]
+  },
+  "urgency": {
+    "tau_seconds": 7200.0,
+    "presale_boost": 1.38,
+    "last_tickets_boost": 1.24,
+    "postponed_factor": 0.35,
+    "sold_out_factor": 0.0
+  },
+  "diversity_window": {
+    "window_size": 3,
+    "max_genre_in_window": 1,
+    "max_artist_per_feed": 2,
+    "total_feed_slots": 8
+  },
+  "venue_tier_weights": {
+    "STADIUM": 0.30,
+    "ARENA": 0.35,
+    "LIVEHOUSE": 0.25,
+    "FESTIVAL": 0.10
+  },
+  "fatigue": {
+    "window_seconds": 86400,
+    "half_life_seconds": 14400.0,
+    "artist_penalty_gamma": 0.22,
+    "genre_penalty_gamma": 0.10,
+    "propensity_eta": 0.80,
+    "propensity_floor": 0.06
+  }
+}

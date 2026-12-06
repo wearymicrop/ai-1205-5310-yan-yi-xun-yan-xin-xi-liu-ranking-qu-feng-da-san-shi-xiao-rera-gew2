@@ -1,0 +1,62 @@
+{
+  "scenario": "degraded_tour_inputs",
+  "request_ts": 1775500000,
+  "fan_profile": {
+    "fan_id": "FAN-EDGE-01",
+    "home_city": "SHANGHAI",
+    "genre_affinities": {"INDIE_ROCK": 0.8}
+  },
+  "ood_and_degenerate_shows": [
+    {
+      "show_id": "SHOW-OOD-SPIKE",
+      "artist_id": "ART-ANOMALY",
+      "tour_title": "异常特征尖峰场次",
+      "genre": "EXPERIMENTAL",
+      "city": "UNKNOWN",
+      "venue_tier": "ARENA",
+      "venue_capacity": 10000,
+      "remaining_seats": 5000,
+      "artist_popularity": 999.0,
+      "min_price_cny": 50.0,
+      "max_price_cny": 99000.0,
+      "onsale_ts": 1776500000,
+      "status_flag": "ACTIVE"
+    },
+    {
+      "show_id": "SHOW-ZERO-CAP",
+      "artist_id": "ART-TINY",
+      "tour_title": "零容量退化场次",
+      "genre": "",
+      "city": "SHANGHAI",
+      "venue_tier": "LIVEHOUSE",
+      "venue_capacity": 0,
+      "remaining_seats": -5,
+      "artist_popularity": 68.0,
+      "min_price_cny": 200.0,
+      "max_price_cny": 200.0,
+      "onsale_ts": 1775500600,
+      "status_flag": "POSTPONED"
+    },
+    {
+      "show_id": "SHOW-VALID-SAFE",
+      "artist_id": "ART-SAFE",
+      "tour_title": "正常蓝调室内专场",
+      "genre": "JAZZ_FUSION",
+      "city": "SHANGHAI",
+      "venue_tier": "LIVEHOUSE",
+      "venue_capacity": 500,
+      "remaining_seats": 80,
+      "artist_popularity": 75.0,
+      "min_price_cny": 260.0,
+      "max_price_cny": 460.0,
+      "onsale_ts": 1775501200,
+      "status_flag": "ACTIVE"
+    }
+  ],
+  "all_negative_labels": [
+    {"logit": 1.2, "purchased": 0},
+    {"logit": -0.8, "purchased": 0},
+    {"logit": -2.1, "purchased": 0}
+  ],
+  "quota_budget_prime": 7
+}
