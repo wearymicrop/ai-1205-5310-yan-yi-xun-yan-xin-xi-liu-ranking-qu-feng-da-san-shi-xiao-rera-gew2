@@ -102,6 +102,20 @@ class TourStateDatabase:
                     payload_json TEXT NOT NULL,
                     created_at INTEGER NOT NULL
                 );
+
+                CREATE TABLE IF NOT EXISTS feed_page_sessions (
+                    session_id TEXT PRIMARY KEY,
+                    fan_id TEXT NOT NULL,
+                    quota_version INTEGER NOT NULL,
+                    next_page_index INTEGER NOT NULL,
+                    delivered_count INTEGER NOT NULL,
+                    delivered_show_ids_json TEXT NOT NULL,
+                    cumulative_tier_counts_json TEXT NOT NULL,
+                    cumulative_artist_counts_json TEXT NOT NULL,
+                    trailing_genres_json TEXT NOT NULL,
+                    candidate_fingerprint TEXT NOT NULL,
+                    updated_at INTEGER NOT NULL
+                );
                 """
             )
             conn.execute("BEGIN IMMEDIATE")
@@ -317,3 +331,103 @@ class TourStateDatabase:
                 (max(1, int(limit)),),
             ).fetchall()
             return [dict(r) for r in rows]
+
+    def read_feed_session(self, session_id: str) -> dict[str, Any] | None:
+        """Read persisted cross-page feed session cursor state, if present."""
+        with self._open_conn() as conn:
+            row = conn.execute(
+                """
+                SELECT session_id, fan_id, quota_version, next_page_index, delivered_count,
+                       delivered_show_ids_json, cumulative_tier_counts_json,
+                       cumulative_artist_counts_json, trailing_genres_json, candidate_fingerprint
+                FROM feed_page_sessions
+                WHERE session_id = ?
+                """,
+                (str(session_id),),
+            ).fetchone()
+            if row is None:
+                return None
+            return {
+                "session_id": str(row["session_id"]),
+                "fan_id": str(row["fan_id"]),
+                "quota_version": int(row["quota_version"]),
+                "next_page_index": int(row["next_page_index"]),
+                "delivered_count": int(row["delivered_count"]),
+                "delivered_show_ids": tuple(json.loads(row["delivered_show_ids_json"])),
+                "cumulative_tier_counts": {
+                    str(k): int(v) for k, v in json.loads(row["cumulative_tier_counts_json"]).items()
+                },
+                "cumulative_artist_counts": {
+                    str(k): int(v) for k, v in json.loads(row["cumulative_artist_counts_json"]).items()
+                },
+                "trailing_genres": tuple(json.loads(row["trailing_genres_json"])),
+                "candidate_fingerprint": str(row["candidate_fingerprint"]),
+            }
+
+    def write_feed_session(
+        self,
+        session_id: str,
+        fan_id: str,
+        quota_version: int,
+        next_page_index: int,
+        delivered_show_ids: list[str] | tuple[str, ...],
+        cumulative_tier_counts: dict[str, int],
+        cumulative_artist_counts: dict[str, int],
+        trailing_genres: list[str] | tuple[str, ...],
+        candidate_fingerprint: str,
+    ) -> None:
+        """Persist (or replace) the cross-page feed session cursor and cumulative ledger."""
+        with self._open_conn() as conn:
+            conn.execute("BEGIN IMMEDIATE")
+            try:
+                conn.execute(
+                    """
+                    INSERT INTO feed_page_sessions (
+                        session_id, fan_id, quota_version, next_page_index, delivered_count,
+                        delivered_show_ids_json, cumulative_tier_counts_json,
+                        cumulative_artist_counts_json, trailing_genres_json,
+                        candidate_fingerprint, updated_at
+                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    ON CONFLICT(session_id) DO UPDATE SET
+                        fan_id = excluded.fan_id,
+                        quota_version = excluded.quota_version,
+                        next_page_index = excluded.next_page_index,
+                        delivered_count = excluded.delivered_count,
+                        delivered_show_ids_json = excluded.delivered_show_ids_json,
+                        cumulative_tier_counts_json = excluded.cumulative_tier_counts_json,
+                        cumulative_artist_counts_json = excluded.cumulative_artist_counts_json,
+                        trailing_genres_json = excluded.trailing_genres_json,
+                        candidate_fingerprint = excluded.candidate_fingerprint,
+                        updated_at = excluded.updated_at
+                    """,
+                    (
+                        str(session_id),
+                        str(fan_id),
+                        int(quota_version),
+                        int(next_page_index),
+                        len(tuple(delivered_show_ids)),
+                        json.dumps(list(delivered_show_ids), ensure_ascii=False),
+                        json.dumps({str(k): int(v) for k, v in cumulative_tier_counts.items()}, sort_keys=True),
+                        json.dumps(
+                            {str(k): int(v) for k, v in cumulative_artist_counts.items()}, sort_keys=True
+                        ),
+                        json.dumps(list(trailing_genres), ensure_ascii=False),
+                        str(candidate_fingerprint),
+                        int(time.time()),
+                    ),
+                )
+                conn.execute("COMMIT")
+            except Exception:
+                conn.execute("ROLLBACK")
+                raise
+
+    def delete_feed_session(self, session_id: str) -> None:
+        """Drop a stale session so the next request replays from page zero."""
+        with self._open_conn() as conn:
+            conn.execute("BEGIN IMMEDIATE")
+            try:
+                conn.execute("DELETE FROM feed_page_sessions WHERE session_id = ?", (str(session_id),))
+                conn.execute("COMMIT")
+            except Exception:
+                conn.execute("ROLLBACK")
+                raise

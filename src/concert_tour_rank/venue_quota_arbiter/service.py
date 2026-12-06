@@ -28,6 +28,7 @@ class VenueQuotaArbiterService:
             exact_targets=exact,
             remainders=remainders,
             conservation_ok=conserved,
+            tier_weights=weights,
         )
 
     def commit_plan(self, request: QuotaCommitRequest) -> QuotaCommitResponse:
@@ -73,6 +74,7 @@ class VenueQuotaArbiterService:
             exact_targets=exact,
             remainders=remainders,
             conservation_ok=conserved,
+            tier_weights={str(k).upper(): float(v) for k, v in request.tier_weights.items()},
         )
         return QuotaCommitResponse(
             accepted=True,

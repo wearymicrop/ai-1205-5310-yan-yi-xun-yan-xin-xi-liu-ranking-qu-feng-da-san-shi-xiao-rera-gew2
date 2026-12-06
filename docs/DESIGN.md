@@ -18,6 +18,7 @@
 | 购票 CVR 校准器 | 执行温度缩放 pCVR 打分、OOD 拒识与 ECE 评测 | `POST /api/cvr/score` | `src/concert_tour_rank/ticket_cvr_scorer/cvr_calibration.py` `src/concert_tour_rank/ticket_cvr_scorer/contracts.py` `src/concert_tour_rank/ticket_cvr_scorer/service.py` | `tests/test_ticket_cvr_scorer.py` |
 | 开票倒计时曲线 | 计算有界开票提权乘子并仲裁售罄/延期冲突 | `concert_tour_rank.onsale_urgency_curve` | `src/concert_tour_rank/onsale_urgency_curve/urgency_reranker.py` `src/concert_tour_rank/onsale_urgency_curve/contracts.py` `src/concert_tour_rank/onsale_urgency_curve/service.py` | `tests/test_onsale_urgency_curve.py` |
 | 曲风滑动窗打散 | 在场馆层级配额下执行滑动窗曲风与艺人打散 | `POST /api/tour/rank` | `src/concert_tour_rank/genre_window_mixer/window_diversifier.py` `src/concert_tour_rank/genre_window_mixer/contracts.py` `src/concert_tour_rank/genre_window_mixer/service.py` | `tests/test_genre_window_mixer.py` |
+| 跨页信息流分页 | 同一会话内交付跨页稳定信息流，游标去重、页缝曲风窗、累计档位对齐与版本变更整套重算 | `POST /api/tour/feed-page`、`GET /api/feed-sessions/{session_id}` | `src/concert_tour_rank/feed_pagination/seamer.py` `src/concert_tour_rank/feed_pagination/cumulative_quota.py` `src/concert_tour_rank/feed_pagination/service.py` | `tests/test_feed_pagination.py` |
 | 场馆配额仲裁器 | 用汉密尔顿最大余额法分配并乐观锁持久化配额 | `POST /api/quotas/commit` | `src/concert_tour_rank/venue_quota_arbiter/quota_allocator.py` `src/concert_tour_rank/venue_quota_arbiter/contracts.py` `src/concert_tour_rank/venue_quota_arbiter/service.py` | `tests/test_venue_quota_arbiter.py` |
 | 乐迷疲劳追踪器 | 持久化曝光历史并计算时间衰减疲劳与 IPS 纠偏 | `POST /api/fatigue/exposures` | `src/concert_tour_rank/fan_fatigue_tracker/fatigue_ledger.py` `src/concert_tour_rank/fan_fatigue_tracker/contracts.py` `src/concert_tour_rank/fan_fatigue_tracker/service.py` | `tests/test_fan_fatigue_tracker.py` |
 | 排序编年史审计 | 核验配额守恒、曲风窗约束与 OOD 零泄漏并落盘 | `GET /api/chronicles` | `src/concert_tour_rank/tour_rank_chronicle/chronicle_verifier.py` `src/concert_tour_rank/tour_rank_chronicle/contracts.py` `src/concert_tour_rank/tour_rank_chronicle/service.py` | `tests/test_tour_rank_chronicle.py` |
@@ -40,6 +41,8 @@
 ## 4. 核心不变式与一致性约束
 
 - 配额守恒：`sum(allocated_slots.values()) == total_slots`，且当各场馆层级供给充足时，终排各层级场次数精确匹配配额。
+- 跨页稳定：同一会话内 `delivered_show_ids` 不重复；页缝合并流满足 `max_genre_in_window`；每页档位配额等于全局汉密尔顿基准增量，累计档位不越过基准（供不应求缺口可抵扣超额）。
+- 版本重算：`quota_version` / 候选池指纹变化即丢弃游标与累计台账，从第 0 页重放，不复用半页结果。
 - 批不变性：`batch=1` 单独打分与带 `MASKED_PAD` 的混长批次推理在特征、pCVR 与终排序列上保持一致。
 - 置信安全：任意触发 `OOD_REJECTED` 的场次在 `genre_window_mixer` 前置过滤并在 `tour_rank_chronicle` 核验零泄漏。
 

@@ -128,6 +128,43 @@ class TestEndToEndConcertTourRank(unittest.TestCase):
             c_q_stale, _ = router.handle("POST", "/api/quotas/commit", {"expected_version": 0, "total_slots": 4})
             self.assertEqual(c_q_stale, 409)
 
+    def test_router_feed_page_delivers_consecutive_pages_without_repeats(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            coord = TourRankingCoordinator(Path(tmp) / "router_pages.db", POLICY_PATH)
+            router = TourRankRouter(coord)
+            cand_data = json.loads(CANDIDATES_PATH.read_text(encoding="utf-8"))
+            payload = {
+                "fan_profile": cand_data["fan_profile"],
+                "candidates": cand_data["candidates"],
+                "request_ts": cand_data["request_ts"],
+                "session_id": "SESS-HTTP",
+                "page_size": 4,
+            }
+            seen: list[str] = []
+            for page in range(2):
+                code, body = router.handle(
+                    "POST", "/api/tour/feed-page", {**payload, "page_index": page}
+                )
+                self.assertEqual(code, 200)
+                ids = [s["show_id"] for s in body["page_feed"]["slots"]]
+                self.assertEqual(len(ids), 4)
+                self.assertEqual(body["chronicle"]["repeated_show_count"], 0)
+                self.assertTrue(body["chronicle"]["seam_strictly_valid"])
+                seen.extend(ids)
+            self.assertEqual(len(seen), 8)
+            self.assertEqual(len(set(seen)), 8)
+
+            code_s, snap = router.handle("GET", "/api/feed-sessions/SESS-HTTP")
+            self.assertEqual(code_s, 200)
+            self.assertEqual(snap["next_page_index"], 2)
+            self.assertEqual(snap["delivered_count"], 8)
+
+            code_bad, err = router.handle(
+                "POST", "/api/tour/feed-page", {**payload, "page_index": -1}
+            )
+            self.assertEqual(code_bad, 400)
+            self.assertEqual(err["error"], "NEGATIVE_PAGE_INDEX")
+
     def test_live_threading_http_server_ephemeral_port(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             server = create_tour_http_server(

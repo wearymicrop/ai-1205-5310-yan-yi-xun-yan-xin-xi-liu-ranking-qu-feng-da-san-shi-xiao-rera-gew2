@@ -15,14 +15,25 @@ from .fan_fatigue_tracker import (
     ExposureEventRecord,
     ExposureRecordRequest,
     FanFatigueQuery,
+    FanFatigueSnapshot,
     FanFatigueTrackerService,
 )
+from .feed_pagination import FeedPaginationService, PageFeedRequest
 from .genre_window_mixer import DiversityMixRequest, GenreWindowMixerService
-from .onsale_urgency_curve import OnsaleUrgencyCurveService, UrgencyRankRequest
+from .onsale_urgency_curve import (
+    OnsaleUrgencyCurveService,
+    UrgencyAdjustedShow,
+    UrgencyRankRequest,
+    UrgencyRankResponse,
+)
 from .show_signal_builder import FanProfile, ShowCandidateInput, ShowSignalBuilderService
 from .ticket_cvr_scorer import ShowCVRRequest, TicketCVRScorerService
 from .tour_rank_chronicle import ChronicleBuildRequest, TourRankChronicleService
-from .venue_quota_arbiter import QuotaCommitRequest, VenueQuotaArbiterService
+from .venue_quota_arbiter import (
+    QuotaAllocationPlan,
+    QuotaCommitRequest,
+    VenueQuotaArbiterService,
+)
 
 
 def _repo_root() -> Path:
@@ -45,6 +56,7 @@ class TourRankingCoordinator:
         self.fatigue_tracker = FanFatigueTrackerService(self.db)
         self.urgency_curve = OnsaleUrgencyCurveService(self.policy.get("urgency"))
         self.window_mixer = GenreWindowMixerService()
+        self.paginator = FeedPaginationService(self.db)
         self.chronicle = TourRankChronicleService(self.db)
 
     def commit_quotas(
@@ -87,6 +99,130 @@ class TourRankingCoordinator:
         total_slots_override: int | None = None,
     ) -> dict[str, Any]:
         """Execute end-to-end 7-module tour ranking and persist chronicle audit."""
+        prepared = self._prepare_feed(fan_raw, candidates_raw, request_ts, total_slots_override)
+        quota_plan = prepared["quota_plan"]
+        div_cfg = self.policy["diversity_window"]
+        window_size = int(div_cfg.get("window_size", 3))
+        max_genre = int(div_cfg.get("max_genre_in_window", 1))
+        max_artist = int(div_cfg.get("max_artist_per_feed", 2))
+        feed_slots = quota_plan.total_slots if total_slots_override is None else int(total_slots_override)
+
+        mix_resp = self.window_mixer.mix_single(
+            DiversityMixRequest(
+                fan_id=prepared["fan_id"],
+                candidates=prepared["adjusted_shows"],
+                quota_plan=quota_plan,
+                fatigue_epoch=prepared["fatigue_snap"].fatigue_epoch,
+                window_size=window_size,
+                max_genre_in_window=max_genre,
+                max_artist_per_feed=max_artist,
+                total_feed_slots=feed_slots,
+            )
+        )
+
+        audit = self.chronicle.record_and_verify(
+            ChronicleBuildRequest(
+                fan_id=prepared["fan_id"],
+                request_ts=request_ts,
+                quota_plan=quota_plan,
+                fatigue_epoch=prepared["fatigue_snap"].fatigue_epoch,
+                cvr_scores=prepared["cvr_scores"],
+                ranked_slots=mix_resp.slots,
+                window_size=window_size,
+                max_genre_in_window=max_genre,
+                relaxed_slots_count=mix_resp.relaxed_slots_count,
+                allocation_mode="SINGLE_PAGE",
+            )
+        )
+
+        return {
+            "quota_plan": asdict(quota_plan),
+            "fatigue_epoch": prepared["fatigue_snap"].fatigue_epoch,
+            "ips_snips_cvr": prepared["fatigue_snap"].ips_snips_cvr,
+            "ood_rejected_count": prepared["ood_rejected_count"],
+            "cvr_scores": [asdict(s) for s in prepared["cvr_scores"]],
+            "ranked_feed": asdict(mix_resp),
+            "chronicle": asdict(audit),
+        }
+
+    def rank_tour_page(
+        self,
+        fan_raw: dict[str, Any],
+        candidates_raw: list[dict[str, Any]],
+        request_ts: int,
+        session_id: str,
+        page_index: int,
+        page_size: int | None = None,
+    ) -> dict[str, Any]:
+        """Deliver one stable cross-page tour feed page and audit the page seam."""
+        prepared = self._prepare_feed(fan_raw, candidates_raw, request_ts, None)
+        quota_plan: QuotaAllocationPlan = prepared["quota_plan"]
+        div_cfg = self.policy["diversity_window"]
+        window_size = int(div_cfg.get("window_size", 3))
+        max_genre = int(div_cfg.get("max_genre_in_window", 1))
+        max_artist = int(div_cfg.get("max_artist_per_feed", 2))
+        size = quota_plan.total_slots if page_size is None else int(page_size)
+        if size <= 0:
+            size = int(div_cfg.get("total_feed_slots", 8))
+
+        page_resp = self.paginator.deliver_page(
+            PageFeedRequest(
+                fan_id=prepared["fan_id"],
+                session_id=session_id,
+                candidates=prepared["adjusted_shows"],
+                quota_plan=quota_plan,
+                page_index=int(page_index),
+                page_size=size,
+                fatigue_epoch=prepared["fatigue_snap"].fatigue_epoch,
+                window_size=window_size,
+                max_genre_in_window=max_genre,
+                max_artist_per_feed=max_artist,
+                quality_gap_tolerance=float(div_cfg.get("quality_gap_tolerance", 0.05)),
+            )
+        )
+
+        audit = self.chronicle.record_and_verify(
+            ChronicleBuildRequest(
+                fan_id=prepared["fan_id"],
+                request_ts=request_ts,
+                quota_plan=quota_plan,
+                fatigue_epoch=prepared["fatigue_snap"].fatigue_epoch,
+                cvr_scores=prepared["cvr_scores"],
+                ranked_slots=page_resp.slots,
+                window_size=window_size,
+                max_genre_in_window=max_genre,
+                relaxed_slots_count=page_resp.seam_relaxed_count,
+                session_id=session_id,
+                page_index=int(page_index),
+                allocation_mode="CROSS_PAGE",
+                prior_genres=page_resp.prior_genres,
+                delivered_show_ids=page_resp.prior_delivered_show_ids,
+                preceding_show_ids=page_resp.prior_delivered_show_ids,
+                cumulative_tier_counts=page_resp.cumulative_tier_counts,
+                cumulative_tier_targets=page_resp.cumulative_tier_targets,
+                tier_weights=quota_plan.tier_weights,
+                excluded_repeats=page_resp.excluded_repeats,
+            )
+        )
+
+        return {
+            "quota_plan": asdict(quota_plan),
+            "fatigue_epoch": prepared["fatigue_snap"].fatigue_epoch,
+            "ips_snips_cvr": prepared["fatigue_snap"].ips_snips_cvr,
+            "ood_rejected_count": prepared["ood_rejected_count"],
+            "cvr_scores": [asdict(s) for s in prepared["cvr_scores"]],
+            "page_feed": asdict(page_resp),
+            "chronicle": asdict(audit),
+        }
+
+    def _prepare_feed(
+        self,
+        fan_raw: dict[str, Any],
+        candidates_raw: list[dict[str, Any]],
+        request_ts: int,
+        total_slots_override: int | None,
+    ) -> dict[str, Any]:
+        """Shared upstream half of the DAG: signals -> CVR -> urgency/fatigue."""
         fan = FanProfile.from_dict(fan_raw)
         candidates = tuple(ShowCandidateInput.from_dict(c) for c in candidates_raw)
         quota_plan = self.quota_arbiter.current_plan()
@@ -124,48 +260,13 @@ class TourRankingCoordinator:
                 remaining_ratio_by_show=rem_ratio,
             )
         )
-
-        div_cfg = self.policy["diversity_window"]
-        window_size = int(div_cfg.get("window_size", 3))
-        max_genre = int(div_cfg.get("max_genre_in_window", 1))
-        max_artist = int(div_cfg.get("max_artist_per_feed", 2))
-        feed_slots = quota_plan.total_slots if total_slots_override is None else int(total_slots_override)
-
-        mix_resp = self.window_mixer.mix_single(
-            DiversityMixRequest(
-                fan_id=fan.fan_id,
-                candidates=urg_resp.adjusted_shows,
-                quota_plan=quota_plan,
-                fatigue_epoch=fatigue_snap.fatigue_epoch,
-                window_size=window_size,
-                max_genre_in_window=max_genre,
-                max_artist_per_feed=max_artist,
-                total_feed_slots=feed_slots,
-            )
-        )
-
-        audit = self.chronicle.record_and_verify(
-            ChronicleBuildRequest(
-                fan_id=fan.fan_id,
-                request_ts=request_ts,
-                quota_plan=quota_plan,
-                fatigue_epoch=fatigue_snap.fatigue_epoch,
-                cvr_scores=cvr_resp.scores,
-                ranked_slots=mix_resp.slots,
-                window_size=window_size,
-                max_genre_in_window=max_genre,
-                relaxed_slots_count=mix_resp.relaxed_slots_count,
-            )
-        )
-
         return {
-            "quota_plan": asdict(quota_plan),
-            "fatigue_epoch": fatigue_snap.fatigue_epoch,
-            "ips_snips_cvr": fatigue_snap.ips_snips_cvr,
+            "fan_id": fan.fan_id,
+            "quota_plan": quota_plan,
+            "fatigue_snap": fatigue_snap,
+            "cvr_scores": cvr_resp.scores,
             "ood_rejected_count": cvr_resp.ood_rejected_count,
-            "cvr_scores": [asdict(s) for s in cvr_resp.scores],
-            "ranked_feed": asdict(mix_resp),
-            "chronicle": asdict(audit),
+            "adjusted_shows": urg_resp.adjusted_shows,
         }
 
 
@@ -191,6 +292,12 @@ def build_cli_parser() -> argparse.ArgumentParser:
     rank_p = sub.add_parser("rank", help="Rank a tour candidates JSON file")
     rank_p.add_argument("--input", default=str(root / "sample_data/tour_candidates.json"))
     rank_p.add_argument("--slots", type=int, default=8)
+
+    page_p = sub.add_parser("feed-page", help="Deliver one stable cross-page tour feed page")
+    page_p.add_argument("--input", default=str(root / "sample_data/tour_candidates.json"))
+    page_p.add_argument("--session-id", required=True)
+    page_p.add_argument("--page-index", type=int, default=0)
+    page_p.add_argument("--page-size", type=int, default=8)
 
     quota_p = sub.add_parser("quota-commit", help="Commit Hamilton venue tier slot quotas")
     quota_p.add_argument("--slots", type=int, required=True)
@@ -278,6 +385,19 @@ def main(argv: list[str] | None = None) -> int:
             candidates_raw=payload["candidates"],
             request_ts=int(payload["request_ts"]),
             total_slots_override=args.slots,
+        )
+        print(json.dumps(res, ensure_ascii=False, indent=2))
+        return 0
+
+    if args.command == "feed-page":
+        payload = _read_json(args.input)
+        res = coord.rank_tour_page(
+            fan_raw=payload["fan_profile"],
+            candidates_raw=payload["candidates"],
+            request_ts=int(payload["request_ts"]),
+            session_id=args.session_id,
+            page_index=args.page_index,
+            page_size=args.page_size,
         )
         print(json.dumps(res, ensure_ascii=False, indent=2))
         return 0

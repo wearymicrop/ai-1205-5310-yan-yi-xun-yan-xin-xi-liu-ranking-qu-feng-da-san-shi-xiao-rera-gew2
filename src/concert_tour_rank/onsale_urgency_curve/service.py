@@ -21,6 +21,16 @@ class OnsaleUrgencyCurveService:
 
     def apply_urgency(self, request: UrgencyRankRequest) -> UrgencyRankResponse:
         """Combine calibrated CVR, countdown urgency, fatigue penalty, and IPS boost."""
+        return UrgencyRankResponse(
+            fan_id=request.fan_id,
+            quota_version=request.quota_version,
+            fatigue_epoch=request.fatigue.fatigue_epoch,
+            adjusted_shows=tuple(self.adjust_shows(request)),
+            status="OK" if any(s.is_valid for s in request.cvr_scores) else "NO_VALID_SHOWS",
+        )
+
+    def adjust_shows(self, request: UrgencyRankRequest) -> list[UrgencyAdjustedShow]:
+        """Per-show urgency/fatigue/IPS combination (reusable across page calls)."""
         adjusted: list[UrgencyAdjustedShow] = []
         for score in request.cvr_scores:
             if not score.is_valid:
@@ -81,10 +91,4 @@ class OnsaleUrgencyCurveService:
                 )
             )
 
-        return UrgencyRankResponse(
-            fan_id=request.fan_id,
-            quota_version=request.quota_version,
-            fatigue_epoch=request.fatigue.fatigue_epoch,
-            adjusted_shows=tuple(adjusted),
-            status="OK" if any(a.is_valid for a in adjusted) else "NO_VALID_SHOWS",
-        )
+        return adjusted

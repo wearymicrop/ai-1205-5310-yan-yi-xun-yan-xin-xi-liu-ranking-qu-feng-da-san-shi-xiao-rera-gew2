@@ -30,7 +30,8 @@
     "window_size": 3,
     "max_genre_in_window": 1,
     "max_artist_per_feed": 2,
-    "total_feed_slots": 8
+    "total_feed_slots": 8,
+    "quality_gap_tolerance": 0.05
   },
   "venue_tier_weights": {
     "STADIUM": 0.30,

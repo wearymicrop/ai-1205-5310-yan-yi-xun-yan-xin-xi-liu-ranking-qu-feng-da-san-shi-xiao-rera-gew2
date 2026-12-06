@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 
 
 @dataclass(frozen=True)
@@ -25,6 +25,9 @@ class QuotaAllocationPlan:
     exact_targets: dict[str, float]
     remainders: dict[str, float]
     conservation_ok: bool
+    # Optional normalised tier weights so cross-page cumulative allocation can be
+    # aligned with the same Hamilton ranking criterion that produced this plan.
+    tier_weights: dict[str, float] = field(default_factory=dict)
 
 
 @dataclass(frozen=True)

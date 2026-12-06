@@ -25,6 +25,8 @@ TOUR_API_ROUTES: tuple[dict[str, str], ...] = (
     {"method": "POST", "path": "/api/fatigue/exposures", "module": "fan_fatigue_tracker", "summary": "Record fan exposure events with epoch check"},
     {"method": "POST", "path": "/api/cvr/score", "module": "ticket_cvr_scorer", "summary": "Score show signals with calibration and OOD gating"},
     {"method": "POST", "path": "/api/tour/rank", "module": "genre_window_mixer", "summary": "Execute full 7-module tour ranking and chronicle audit"},
+    {"method": "POST", "path": "/api/tour/feed-page", "module": "feed_pagination", "summary": "Deliver one cross-page stable feed page with seam audit"},
+    {"method": "GET", "path": "/api/feed-sessions/{session_id}", "module": "feed_pagination", "summary": "Inspect a fan's cross-page feed session cursor"},
     {"method": "GET", "path": "/api/chronicles", "module": "tour_rank_chronicle", "summary": "List recent persisted ranking chronicles"},
 )
 
@@ -92,6 +94,31 @@ class TourRankRouter:
                 total_slots_override=body.get("total_slots"),
             )
             return HTTPStatus.OK, res
+
+        if method == "POST" and path == "/api/tour/feed-page":
+            if "fan_profile" not in body or "candidates" not in body:
+                return HTTPStatus.BAD_REQUEST, {"error": "MISSING_FAN_PROFILE_OR_CANDIDATES"}
+            if "session_id" not in body:
+                return HTTPStatus.BAD_REQUEST, {"error": "MISSING_SESSION_ID"}
+            page_index = int(body.get("page_index", 0))
+            if page_index < 0:
+                return HTTPStatus.BAD_REQUEST, {"error": "NEGATIVE_PAGE_INDEX"}
+            res = self.coordinator.rank_tour_page(
+                fan_raw=dict(body["fan_profile"]),
+                candidates_raw=list(body["candidates"]),
+                request_ts=int(body.get("request_ts", 1775500000)),
+                session_id=str(body["session_id"]),
+                page_index=page_index,
+                page_size=body.get("page_size"),
+            )
+            return HTTPStatus.OK, res
+
+        if method == "GET" and path.startswith("/api/feed-sessions/"):
+            session_id = path[len("/api/feed-sessions/") :].strip("/")
+            snap = self.coordinator.paginator.get_session(session_id)
+            if snap is None:
+                return HTTPStatus.NOT_FOUND, {"error": f"SESSION_NOT_FOUND:{session_id}"}
+            return HTTPStatus.OK, asdict(snap)
 
         if method == "GET" and path == "/api/chronicles":
             return HTTPStatus.OK, {"chronicles": self.coordinator.chronicle.recent_chronicles(limit=20)}
